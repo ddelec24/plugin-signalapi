@@ -8,7 +8,6 @@ $plugin = plugin::byId('signal');
 sendVarToJS('eqType', $plugin->getId());
 $eqLogics = eqLogic::byType($plugin->getId());
 
-$portSignal = config::byKey('port', 'signal');
 $dockerContainer = eqLogic::byLogicalId('1::signal', 'docker2');
 $displayLink = false;
 
@@ -19,35 +18,28 @@ if(is_object($dockerContainer)) {
 }
 
 
-// Fichier contenant les numéros validés et liés à signal Api
-$fileAccounts = realpath(__DIR__ . '/../../')  . '/data/signal-cli-config/data/accounts.json';
-$content = @file_get_contents($fileAccounts);
-//log::add('signal', 'debug', "Contenu fichier accounts: <br/>---------------<br/>" . $content . "<br/>---------------");
+// Numéros validés et liés à l'API Signal
+$linkedNumbers = ($displayLink) ? signal::getLinkedNumbers() : array();
 $params = [];
-
-if(strlen($content) > 50) { // si on a bien des données
-	$content = json_decode($content);
-	foreach($eqLogics as $eqLogic) {
-		$currentNumber = $eqLogic->getConfiguration('numero', '+99999');
-		$params[$eqLogic->getId()]['colorCheck'] = "red";
-		$params[$eqLogic->getId()]['classCheck'] = "fa-times-circle";
-		foreach($content->accounts as $account) {
-			if($account->number == $currentNumber) {
-				$params[$eqLogic->getId()]['colorCheck'] = "green";
-				$params[$eqLogic->getId()]['classCheck'] = "fa-check-circle";
-
-			// list of associated Groups
-				$eqLogicsGroups = eqLogic::byTypeAndSearchConfiguration($plugin->getId(), ["associatedNumber" => $currentNumber]);
-				if(count($eqLogicsGroups) > 0) {
-					$lstGroups = implode(', ', array_map(function($c) {
-						return $c->getName();
-					}, $eqLogicsGroups));
-					$params[$eqLogic->getId()]['listSignalGroups'] =  $lstGroups  . ".";
-				} else {
-					$params[$eqLogic->getId()]['listSignalGroups'] = "Aucun groupe trouvé actuellement.";
-				}
-			}
-		}
+foreach ($eqLogics as $eqLogic) {
+	if ($eqLogic->getConfiguration('type') == 'groups') {
+		continue;
+	}
+	$currentNumber = $eqLogic->getConfiguration('numero');
+	$isLinked = ($currentNumber != '' && in_array($currentNumber, $linkedNumbers));
+	$params[$eqLogic->getId()]['colorCheck'] = ($isLinked) ? 'green' : 'red';
+	$params[$eqLogic->getId()]['classCheck'] = ($isLinked) ? 'fa-check-circle' : 'fa-times-circle';
+	if (!$isLinked) {
+		continue;
+	}
+	// liste des groupes associés
+	$eqLogicsGroups = eqLogic::byTypeAndSearchConfiguration($plugin->getId(), ['associatedNumber' => $currentNumber]);
+	if (count($eqLogicsGroups) > 0) {
+		$params[$eqLogic->getId()]['listSignalGroups'] = implode(', ', array_map(function($c) {
+			return htmlspecialchars($c->getName());
+		}, $eqLogicsGroups)) . '.';
+	} else {
+		$params[$eqLogic->getId()]['listSignalGroups'] = __('Aucun groupe trouvé actuellement.', __FILE__);
 	}
 }
 sendVarToJS('paramsSignal', $params);
@@ -185,13 +177,12 @@ sendVarToJS('paramsSignal', $params);
 							</div>
 							<?php
 							if($displayLink  && count($eqLogics) > 0) {
-								$server  = network::getNetworkAccess('internal', 'ip', '', false); // ip interne de jeedom
 								echo '<div class="form-group">';
 								echo '<label class="col-sm-4 control-label">{{QRcode pour lier votre appareil}}';
 								echo '<sup><i class="fas fa-question-circle tooltips" title="{{Voir documentation, il faut scanner un QRcode depuis votre téléphone}}"></i></sup>';
 								echo '</label>';
 								echo '<div class="col-sm-6">';
-								echo '<a href="http://' . $server . ':' .  (($portSignal == "") ? 8099 : $portSignal) .'/v1/qrcodelink?device_name=signal-api'. ($eqLogic->getId()).'" target="_blank"> Associer mon téléphone avec l\'Api</a> ';
+								echo '<a class="btn btn-sm btn-default" id="bt_signalQrCode"><i class="fas fa-qrcode"></i> {{Associer mon téléphone avec l\'Api}}</a>';
 								echo '&nbsp; <i class="fas fa-lg checkNumberLinked" style=" color: grey"></i>';
 								echo '</div>';
 								echo '</div>';
@@ -200,18 +191,18 @@ sendVarToJS('paramsSignal', $params);
 								echo '<label class="col-sm-4 control-label">{{Récupérer les groupes}}</label>';
 								echo '<div class="col-sm-6 resultSignalGroups">';
 								echo '</div>';
+								echo '</div>';
 							}
 							?>
 
 						</div>
-					</div>
 
 						<!-- Partie droite de longlet Équipement -->
 						<div class="col-lg-6">
 							<legend><i class="fas fa-info"></i> {{Contacts}}</legend>
 							<div class="form-group">
                               	<div class="col-sm-1"></div>
-								<div class="col-sm-6"><button class="btn btn-sm btn-primary" id="modalContacts">Afficher/modifier la liste</button></div>
+								<div class="col-sm-6"><button class="btn btn-sm btn-primary" id="modalContacts">{{Afficher/modifier la liste}}</button></div>
 							</div>
 						</div>
 					</fieldset>

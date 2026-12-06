@@ -20,7 +20,7 @@ if (!isConnect('admin')) {
 	throw new Exception('{{401 - Accès non autorisé}}');
 }
 
-$eqLogic = eqLogic::byId(init('eqLogic_id'));
+$eqLogic = signal::byId(init('eqLogic_id'));
 if (!is_object($eqLogic)) {
 	throw new Exception('{{Equipement introuvable}} : ' . init('eqLogic_id'));
 }
@@ -34,7 +34,7 @@ if($contacts) {
 ?>
 
 <div class="col-lg-6">
-	<legend>Liste des contacts synchronisés</legend>
+	<legend>{{Liste des contacts synchronisés}}</legend>
 	<input type="hidden" id="eqLogic_id" value="<?php echo $eqLogic->getId();?>" />
 	<?php 
 	if(is_array($contacts) && sizeof($contacts) > 0) { 
@@ -43,7 +43,7 @@ if($contacts) {
 			<div class="col-sm-12">
 				<div class="input-group" style="display:inline-flex;">
 					<span class="input-group-btn">
-						<a data-action="updateContactNames" class="btn btn-sm btn-primary">Sauvegarder</a>
+						<a data-action="updateContactNames" class="btn btn-sm btn-primary">{{Sauvegarder}}</a>
 					</span>
 				</div>
 			</div>
@@ -63,11 +63,11 @@ if($contacts) {
 				foreach($contacts as $contact) {
 					?>
 					<tr class="cmd">
-                      	<td class="hidden-xs"><input type="checkbox" <?php echo ($contact['display']) ? 'checked="checked"' : "";?> class="eqLogicAttr" id="<?php echo substr($contact['number'], 1);?>display" /></td>
-						<td class="hidden-xs"><?php echo $contact['number'];?></td>
+                      	<td class="hidden-xs"><input type="checkbox" <?php echo ($contact['display']) ? 'checked="checked"' : "";?> class="eqLogicAttr" id="<?php echo htmlspecialchars(substr($contact['number'], 1), ENT_QUOTES);?>display" /></td>
+						<td class="hidden-xs"><?php echo htmlspecialchars($contact['number']);?></td>
 						<td>
 							<div class="input-group">
-								<input type="text" class="cmdAttr form-control input-sm roundedLeft contactName" id="<?php echo $contact['number'];?>" placeholder="Nom du contact" value="<?php echo $contact['name'];?>" />
+								<input type="text" class="cmdAttr form-control input-sm roundedLeft contactName" id="<?php echo htmlspecialchars($contact['number'], ENT_QUOTES);?>" placeholder="{{Nom du contact}}" value="<?php echo htmlspecialchars($contact['name'], ENT_QUOTES);?>" />
 							</div>
 						</td>
 					</tr>
@@ -79,7 +79,7 @@ if($contacts) {
 	<?php
 	} else { // contacts exists
 		?>
-		Aucun contact synchronisé, merci de sauvegarder votre équipement afin d&apos;actualiser la liste.
+		{{Aucun contact synchronisé, merci de sauvegarder votre équipement afin d'actualiser la liste.}}
 		<?php
 	} // no contacts
 	?>

@@ -37,15 +37,17 @@ class signal extends eqLogic {
 			}
 		}
       
-      	// on peut pas démarrer le démon tant qu'on a pas un numéro enregistré dans la configuration et que la réception n'est pas active
-      	$allEq = eqLogic::byType('signal', true);
-      	$jsonrpcState = config::byKey('jsonrpc', __CLASS__);
-      	$listenNumber = config::byKey('listenNumber', __CLASS__);
-      	if(empty($listenNumber) || !$jsonrpcState || count($allEq) < 1) {
-      		$return['launchable'] = 'nok';
-          	return $return;
-        }
-      
+		// la réception temps réel n'existe qu'en json-rpc : en mode normal (ARM 32 bits) le démon est inutile
+		if (!self::isJsonRpcMode()) {
+			$return['launchable'] = 'nok';
+			$return['launchable_message'] = __('Non nécessaire sur ARM 32 bits (pas de réception temps réel)', __FILE__);
+			return $return;
+		}
+		if (!self::hasNumber()) {
+			$return['launchable'] = 'nok';
+			$return['launchable_message'] = __('Aucun numéro configuré', __FILE__);
+			return $return;
+		}
 		$return['launchable'] = 'ok';
 		return $return;
 	}
@@ -61,25 +63,24 @@ class signal extends eqLogic {
 		$signal_path = realpath(dirname(__FILE__) . '/../../resources/demond');
 		chdir($signal_path);
       	
-      	$docker = eqLogic::byLogicalId('1::signal', 'docker2');
-      	$statusDocker = $docker->getCmd(null, 'state');
-      	log::add('signal', 'debug', 'state courant: ' . $statusDocker->execCmd());
-      	if($statusDocker->execCmd() != "running") {
-          $docker->create();
-          sleep(5); 
-        }
+		$docker = eqLogic::byLogicalId('1::signal', 'docker2');
+		if (!is_object($docker)) {
+			throw new Exception(__('Le container Signal n\'est pas installé, lancez l\'installation du service depuis la configuration du plugin', __FILE__));
+		}
+		$statusDocker = $docker->getCmd(null, 'state');
+		if (!is_object($statusDocker) || $statusDocker->execCmd() != 'running') {
+			$docker->create();
+			sleep(5);
+		}
 
-      	$listenNumber = config::byKey('listenNumber', __CLASS__);
-      
-		$cmd = system::getCmdSudo() . ' /usr/bin/node ' . $signal_path . '/signald.js';
+		// le démon écoute tous les comptes déclarés dans l'API (/v1/accounts)
+		$cmd = '/usr/bin/node ' . $signal_path . '/signald.js'; // pas besoin des droits root
 		$cmd .= ' --loglevel ' . log::convertLogLevel(log::getLogLevel(__CLASS__));
-		$cmd .= ' --socketport ' . config::byKey('socketport', __CLASS__);
-		$cmd .= ' --signal_server 127.0.0.1:' . config::byKey('port', __CLASS__) . '/v1/receive/' . $listenNumber;
+		$cmd .= ' --signal_server 127.0.0.1:' . config::byKey('port', __CLASS__);
 		$cmd .= ' --callback ' . network::getNetworkAccess('internal', 'proto:127.0.0.1:port:comp') . '/plugins/signal/core/php/jeeSignal.php';
 		$cmd .= ' --apikey ' . jeedom::getApiKey(__CLASS__);
-		$cmd .= ' --cycle ' . config::byKey('cycle', __CLASS__);
 		$cmd .= ' --pid ' . jeedom::getTmpFolder(__CLASS__) . '/deamon.pid';
-		log::add(__CLASS__, 'info', 'Lancement démon signal : ' . $cmd);
+		log::add(__CLASS__, 'info', 'Lancement démon signal : ' . str_replace(jeedom::getApiKey(__CLASS__), '***', $cmd));
 		exec($cmd . ' >> ' . log::getPathToLog('signal') . ' 2>&1 &');
       
 		$i = 0;
@@ -91,7 +92,7 @@ class signal extends eqLogic {
 			sleep(1);
 			$i++;
 		}
-		if ($i >= 30) {
+		if ($i >= 10) {
 			log::add(__CLASS__, 'error', 'Impossible de lancer le démon signal, vérifiez le log', 'unableStartDeamon');
 			return false;
 		}
@@ -106,28 +107,160 @@ class signal extends eqLogic {
 			system::kill($pid);
 		}
 		system::kill('signald.js');
-		system::fuserk(config::byKey('socketport', __CLASS__));
 	}
 
     /*
     * Fonction exécutée automatiquement tous les jours par Jeedom */
-    public static function cronDaily() { //cron5 for tests
-      	$jsonrpcState = config::byKey('jsonrpc', __CLASS__);
-      	$listenNumber = config::byKey('listenNumber', __CLASS__);
-
-      	$eqLogics = eqLogic::byType('signal'); // on récup les numéros enregistrés
-		foreach($eqLogics as $eqLogic) {
-          $type = $eqLogic->getConfiguration("type");
-          $currentnumber = $eqLogic->getConfiguration(null, 'numero');
-          if($type != 'groups' && $eqLogic->getIsEnable()) {
-            // Il faut impérativement avoir une réception tous les 35 jours maximum sinon l'autorisation API expire.
-            // Réception journalière des équipements actifs qui ne sont pas en réception automatique (mode RPC)
-            if($listenNumber != $currentnumber['numero'] || $jsonrpcState != 1)
-          		$eqLogic->normalReceive();
-          }
-        }
+    public static function cronDaily() {
+		// Il faut impérativement une réception tous les 35 jours maximum sinon l'autorisation API expire.
+		// En json-rpc, signal-cli reçoit en continu : la réception manuelle n'est nécessaire qu'en mode normal (ARM 32 bits)
+		if (self::isJsonRpcMode()) {
+			return;
+		}
+		foreach (eqLogic::byType(__CLASS__, true) as $eqLogic) {
+			if ($eqLogic->getConfiguration('type') != 'groups') {
+				$eqLogic->normalReceive();
+			}
+		}
     }
+
+	/*
+	* Mode de l'API signal-cli-rest-api
+	* json-rpc-native partout, sauf sur ARM 32 bits où le binaire natif n'existe pas : mode normal
+	*/
+	public static function getApiMode() {
+		$mode = config::byKey('apiMode', __CLASS__, '');
+		if ($mode == '') {
+			$arch = trim(shell_exec('dpkg --print-architecture 2>/dev/null'));
+			$mode = (in_array($arch, array('armhf', 'armel'))) ? 'normal' : 'json-rpc-native';
+			config::save('apiMode', $mode, __CLASS__);
+		}
+		return $mode;
+	}
+
+	/*
+	* Numéros enregistrés ou liés dans l'API (0.102 : [{number, aci}], versions antérieures : ["+33..."])
+	*/
+	public static function getLinkedNumbers() {
+		try {
+			$accounts = json_decode(self::callApi('GET', '/v1/accounts', null, 10), true);
+		} catch (Exception $e) {
+			log::add(__CLASS__, 'debug', '[ACCOUNTS] ' . $e->getMessage());
+			return array();
+		}
+		if (!is_array($accounts)) {
+			return array();
+		}
+		$numbers = array();
+		foreach ($accounts as $account) {
+			if (is_array($account)) {
+				$account = isset($account['number']) ? $account['number'] : '';
+			}
+			if (is_string($account) && $account != '') {
+				$numbers[] = $account;
+			}
+		}
+		return $numbers;
+	}
+
+	/*
+	* Au moins un numéro actif configuré (hors équipements de groupe) : condition pour que le démon serve à quelque chose
+	*/
+	public static function hasNumber() {
+		foreach (eqLogic::byType(__CLASS__, true) as $eqLogic) {
+			if ($eqLogic->getConfiguration('type') != 'groups' && trim($eqLogic->getConfiguration('numero')) != '') {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/*
+	* Le démon n'est utile qu'en json-rpc et avec au moins un numéro
+	*/
+	public static function isDeamonNeeded() {
+		return (self::isJsonRpcMode() && self::hasNumber());
+	}
+
+	public static function isJsonRpcMode() {
+		return (self::getApiMode() == 'json-rpc-native');
+	}
     
+	/*
+	* Génère le docker-compose du container signal-cli-rest-api
+	* Depuis la 0.102 (s6-overlay, rootless), le container est lancé directement avec l'uid/gid de jeedom (www-data)
+	*/
+	public static function getDockerCompose() {
+		$pluginPath = realpath(__DIR__ . '/../../');
+		$compose = file_get_contents($pluginPath . '/resources/docker-compose.yaml');
+		$port = trim(config::byKey('port', __CLASS__));
+		$replace = array(
+			'#jeedom_path#' => $pluginPath,
+			'#userid#' => self::getDockerUser()['uid'],
+			'#groupid#' => self::getDockerUser()['gid'],
+			// l'API n'a pas d'authentification : elle n'est publiée que sur l'interface locale de la box
+			'#ports#' => '      - "127.0.0.1:' . (($port == '') ? 8099 : $port) . ':8080"' . "\n",
+			'#mode#' => self::getApiMode()
+		);
+		return str_replace(array_keys($replace), array_values($replace), $compose);
+	}
+
+	/*
+	* Utilisateur exécutant le container : celui du serveur web de jeedom (www-data) pour qu'il puisse lire les données
+	*/
+	public static function getDockerUser() {
+		$user = posix_getpwnam('www-data');
+		if ($user === false) {
+			return array('uid' => posix_geteuid(), 'gid' => posix_getegid());
+		}
+		return array('uid' => $user['uid'], 'gid' => $user['gid']);
+	}
+
+	/*
+	* Prépare le dossier de données monté dans le container
+	* L'image ne corrige plus les droits au démarrage : le dossier doit appartenir à l'utilisateur de jeedom
+	*/
+	public static function prepareDockerData() {
+		$dataPath = realpath(__DIR__ . '/../../') . '/data';
+		$configDir = $dataPath . '/signal-cli-config';
+		if (!file_exists($configDir)) {
+			mkdir($configDir, 0775, true);
+		}
+		$user = self::getDockerUser();
+		shell_exec(system::getCmdSudo() . 'chown -R ' . $user['uid'] . ':' . $user['gid'] . ' ' . escapeshellarg($configDir));
+		// ancien entrypoint (images < 0.102), plus utilisé
+		if (file_exists($dataPath . '/entrypoint.sh')) {
+			shell_exec(system::getCmdSudo() . 'rm -f ' . escapeshellarg($dataPath . '/entrypoint.sh'));
+		}
+	}
+
+	/*
+	* Met à jour le compose du container existant et le recrée si nécessaire (mise à jour du plugin)
+	*/
+	public static function updateDockerContainer() {
+		$docker = eqLogic::byLogicalId('1::signal', 'docker2');
+		if (!is_object($docker)) {
+			return;
+		}
+		if (!class_exists('docker2')) {
+			include_file('core', 'docker2', 'class', 'docker2');
+		}
+		self::prepareDockerData();
+		$compose = self::getDockerCompose();
+		if ($docker->getConfiguration('create::compose') == $compose) {
+			return;
+		}
+		log::add(__CLASS__, 'info', __('Mise à jour de la configuration du container Signal', __FILE__));
+		$docker->setConfiguration('create::compose', $compose);
+		$docker->save();
+		try {
+			$docker->rm();
+			sleep(5);
+		} catch (\Throwable $th) {
+		}
+		$docker->create();
+	}
+
   public static function backupExclude() {
   	return ["data/signal-cli-config/attachments"];  
   }
@@ -168,7 +301,7 @@ class signal extends eqLogic {
 		$info = $this->getCmd(null, 'sourceName');
 		if (!is_object($info)) {
 			$info = new signalCmd();
-			$info->setName(__("Nom de l expéditeur", __FILE__));
+			$info->setName(__('Nom de l\'expéditeur', __FILE__));
 		}
 		$info->setOrder(3);
 		$info->setLogicalId('sourceName');
@@ -181,13 +314,13 @@ class signal extends eqLogic {
 		$info->setConfiguration("historyPurge", "-3 month");
 		$info->save();
       	
-		$info = $this->getCmd(null, 'SourceNumber');
+		$info = $this->getCmd(null, 'sourceNumber');
 		if (!is_object($info)) {
 			$info = new signalCmd();
-			$info->setName(__("Numéro de l expéditeur", __FILE__));
+			$info->setName(__('Numéro de l\'expéditeur', __FILE__));
 		}
 		$info->setOrder(4);
-		$info->setLogicalId('SourceNumber');
+		$info->setLogicalId('sourceNumber');
 		$info->setEqLogic_id($this->getId());
 		$info->setType('info');
 		$info->setSubType('string');
@@ -235,10 +368,21 @@ class signal extends eqLogic {
       
       	$this->syncContacts();
       
-      	$jsonrpcState = config::byKey('jsonrpc', __CLASS__);
-      		
-      	if($jsonrpcState != 1 && $this->getConfiguration("type") != "groups")
-      		$this->normalReceive();
+		if (!self::isJsonRpcMode() && $this->getConfiguration('type') != 'groups') {
+			$this->normalReceive();
+		}
+
+		// premier numéro configuré : le démon devient nécessaire, on le démarre sans attendre la gestion automatique
+		if ($this->getConfiguration('type') != 'groups' && self::isDeamonNeeded() && config::byKey('deamonAutoMode', __CLASS__, 1) == 1) {
+			$deamon = self::deamon_info();
+			if ($deamon['state'] != 'ok') {
+				try {
+					plugin::byId(__CLASS__)->deamon_start();
+				} catch (Exception $e) {
+					log::add(__CLASS__, 'warning', $e->getMessage());
+				}
+			}
+		}
       
 	}
 
@@ -246,12 +390,7 @@ class signal extends eqLogic {
 	public function preRemove() {
       	$number = $this->getConfiguration('numero');
       	$plugin = plugin::byId('signal');
-      	if(config::byKey('jsonrpc', __CLASS__)) {
-         	log::add('signal', 'warning', 'Impossible de supprimer le numéro car la réception en temps réelle est active, merci de le désactiver dans la configuration du plugin pour pouvoir supprimer cet équipement');
-          	throw new Exception(__('Impossible de supprimer le numéro car la réception en temps réelle est active, merci de le désactiver dans la configuration du plugin pour pouvoir supprimer cet équipement.', __FILE__));
-          	return false;
-        }
-      
+      	// la désinscription locale fonctionne aussi en json-rpc (démon multi-comptes)
       	if(!empty($number)) {
           self::removeLocalDevice();
           // Delete associated groups
@@ -270,240 +409,303 @@ class signal extends eqLogic {
 
 	// Fonction exécutée automatiquement après la suppression de l'équipement
 	public function postRemove() {
-      // si on a plus aucun équipement, il faut absolument repasser en mode native et plus jsonrpc.
-      $allEq = eqLogic::byType('signal');
-      if(count($allEq) == 0) {
-      	config::save('jsonrpc', 0, 'signal');
-        log::add('signal', 'info', 'Vous venez de supprimer le dernier numéro, merci de relancer le service dans la page de configuration du plugin si vous aviez activé la reception des messages.');
-        message::add('signal', 'Vous venez de supprimer le dernier numéro, merci de relancer le service dans la page de configuration du plugin si vous aviez activé la reception des messages.');
-      }
+		// plus aucun numéro : le démon n'a plus rien à écouter
+		if (count(eqLogic::byType(__CLASS__)) == 0) {
+			self::deamon_stop();
+		}
+	}
+
+	/*
+	* Appel de l'API signal-cli-rest-api (container docker, accessible uniquement en local)
+	* Les données sont encodées en JSON par PHP : aucune donnée ne transite par le shell
+	* Retourne le corps brut de la réponse, lève une exception en cas d'erreur
+	*/
+	public static function callApi($_method, $_path, $_data = null, $_timeout = 30) {
+		$port = trim(config::byKey('port', __CLASS__));
+		$url = 'http://127.0.0.1:' . (($port == '') ? 8099 : $port) . $_path;
+		$ch = curl_init($url);
+		curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+		curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $_method);
+		curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
+		curl_setopt($ch, CURLOPT_TIMEOUT, $_timeout);
+		if ($_data !== null) {
+			curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+			curl_setopt($ch, CURLOPT_HTTPHEADER, array('Content-Type: application/json'));
+		}
+		$body = curl_exec($ch);
+		$httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+		$curlError = curl_error($ch);
+		curl_close($ch);
+		if ($body === false) {
+			throw new Exception(__('Impossible de joindre l\'API Signal', __FILE__) . ' (' . $_method . ' ' . $_path . ') : ' . $curlError);
+		}
+		if ($httpCode >= 400) {
+			$json = json_decode($body, true);
+			$error = (is_array($json) && isset($json['error'])) ? $json['error'] : $body;
+			throw new Exception(__('Erreur de l\'API Signal', __FILE__) . ' (' . $_method . ' ' . $_path . ', HTTP ' . $httpCode . ') : ' . $error);
+		}
+		return $body;
+	}
+
+	/*
+	* Traitement d'un message reçu (websocket du démon ou réception manuelle en mode normal)
+	*/
+	public static function processReceived($_received) {
+		if (!is_object($_received) || !isset($_received->envelope)) {
+			return;
+		}
+		$envelope = $_received->envelope;
+		if (isset($_received->exception) && is_object($_received->exception)) {
+			return;
+		}
+		// suivant si on envoie à nous-même ou non, ce n'est pas la même clé dans le json
+		$msg = '';
+		if (!empty($envelope->dataMessage->message)) {
+			$msg = $envelope->dataMessage->message;
+		} elseif (!empty($envelope->syncMessage->sentMessage->message)) {
+			$msg = $envelope->syncMessage->sentMessage->message;
+		}
+		$isGroupMessage = (!empty($envelope->syncMessage->sentMessage->groupInfo) || !empty($envelope->dataMessage->groupInfo));
+		if ($msg == '' || $isGroupMessage) {
+			return;
+		}
+		// sourceNumber est null quand l'expéditeur masque son numéro (confidentialité du numéro de téléphone Signal) :
+		// il reste alors vide, l'UUID n'est conservé que dans le message brut
+		$sender = !empty($envelope->sourceNumber) ? $envelope->sourceNumber : '';
+		$sourceUuid = !empty($envelope->sourceUuid) ? $envelope->sourceUuid : '';
+		$senderName = !empty($envelope->sourceName) ? $envelope->sourceName : '';
+		$timestamp = isset($envelope->timestamp) ? $envelope->timestamp : '';
+		$recipientNumber = isset($_received->account) ? $_received->account : '';
+
+		foreach (eqLogic::byType(__CLASS__) as $eqLogic) {
+			if ($eqLogic->getConfiguration('numero') != $recipientNumber) {
+				continue;
+			}
+			log::add(__CLASS__, 'debug', '[RECEIVE] Message entrant, numéro ' . $recipientNumber . ', expéditeur ' . (($sender != '') ? $sender : $sourceUuid) . ' : ' . nl2br(htmlspecialchars($msg)));
+			// nom inconnu de signal-cli : on reprend celui saisi dans la liste des contacts de l'équipement
+			if ($senderName == '' && $sender != '' && is_array($eqLogic->getConfiguration('contactsList'))) {
+				foreach ($eqLogic->getConfiguration('contactsList') as $contact) {
+					if (isset($contact['number']) && $contact['number'] == $sender && !empty($contact['name'])) {
+						$senderName = $contact['name'];
+						break;
+					}
+				}
+			}
+			// valeurs fournies par l'expéditeur : échappées (affichées dans les widgets) et limitées à la taille de l'historique
+			$sourceNumber = self::fitHistory($sender);
+			$sourceName = self::fitHistory($senderName);
+			$cmd = $eqLogic->getCmd(null, 'received');
+			$cmdRaw = $eqLogic->getCmd(null, 'receivedRaw');
+			$cmdSourceName = $eqLogic->getCmd(null, 'sourceName');
+			$cmdSourceNumber = $eqLogic->getCmd(null, 'sourceNumber');
+			if (!is_object($cmd) || !is_object($cmdRaw) || !is_object($cmdSourceName) || !is_object($cmdSourceNumber)) {
+				break;
+			}
+			$msg = self::fitHistory(preg_replace("/\\r\\n/u", "\n", $msg));
+			if ($cmd->execCmd() == $msg) { // on force un event intermédiaire pour prise en compte d'un message identique
+				$cmd->event(' ', null);
+				$cmdRaw->event(' ', null);
+				$cmdSourceName->event(' ', null);
+				$cmdSourceNumber->event(' ', null);
+			}
+			$cmd->event($msg, null);
+			$cmdSourceNumber->event($sourceNumber, null);
+			// toujours mis à jour, sinon le nom du précédent expéditeur resterait affiché
+			$cmdSourceName->event($sourceName, null);
+			$cmdRaw->event(self::buildRaw($sourceNumber, $sourceUuid, $sourceName, $timestamp), null);
+			break;
+		}
+	}
+
+	/*
+	* Valeur échappée pour l'affichage, tronquée pour tenir dans l'historique jeedom (colonne value en varchar(127))
+	* La troncature se fait avant l'échappement pour ne jamais couper une entité HTML
+	*/
+	private static function fitHistory($_text, $_max = 127) {
+		$text = (string) $_text;
+		$escaped = htmlspecialchars($text, ENT_QUOTES);
+		if (mb_strlen($escaped) <= $_max) {
+			return $escaped;
+		}
+		$length = min(mb_strlen($text), $_max - 3);
+		do {
+			$escaped = htmlspecialchars(mb_substr($text, 0, $length), ENT_QUOTES) . '...';
+			$length--;
+		} while (mb_strlen($escaped) > $_max && $length > 0);
+		return $escaped;
+	}
+
+	/*
+	* Message brut : quelques éléments en JSON, limité à 127 caractères (historique)
+	* sourceNumber si le numéro est visible, sinon sourceUuid ; le nom est raccourci si nécessaire
+	*/
+	private static function buildRaw($_sourceNumber, $_sourceUuid, $_sourceName, $_timestamp, $_max = 127) {
+		$datas = array();
+		if ($_sourceNumber != '') {
+			$datas['sourceNumber'] = $_sourceNumber;
+		} elseif ($_sourceUuid != '') {
+			$datas['sourceUuid'] = htmlspecialchars($_sourceUuid, ENT_QUOTES);
+		}
+		$datas['timestamp'] = $_timestamp;
+		$datas['sourceName'] = $_sourceName;
+		// valeurs déjà échappées en HTML : pas besoin des options JSON_HEX_*, qui allongeraient la chaîne
+		$json = json_encode($datas, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+		while (mb_strlen($json) > $_max && $datas['sourceName'] != '') {
+			// on raccourcit le nom sans laisser d'entité HTML coupée à la fin
+			$datas['sourceName'] = preg_replace('/&[a-z0-9#]*$/i', '', mb_substr($datas['sourceName'], 0, -1));
+			$json = json_encode($datas, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+		}
+		return $json;
+	}
+
+	/*
+	* Nom de fichier accepté par l'API dans une data URI (sans guillemets ni séparateurs)
+	*/
+	private static function cleanFilename($_filename) {
+		$filename = preg_replace('/[^A-Za-z0-9._-]/', '_', basename($_filename));
+		$filename = ltrim($filename, '.');
+		return ($filename == '') ? 'file' : $filename;
 	}
 
 	/*     * **********************Getteur Setteur*************************** */
 
 	public function send($options) {
-		log::add('signal', 'debug', "[send Options] " . json_encode($options));
-		$port = config::byKey('port', 'signal');
-		$message = trim($options['message']);
-      	// nettoyage des caractères qui passent mal
-		$message = str_replace('"', '\"', $message);
-		$message = str_replace("'", "’", $message);
-		$message = preg_replace("/\r\n|\r|\n/", '\\r\\n', $message);
-		
-		
-		$sender = trim($this->getConfiguration("numero"));
-		$recipient = isset($options['number']) ? trim($options['number']) : $sender;
-      
+		log::add(__CLASS__, 'debug', '[send Options] ' . json_encode($options));
+		$sender = trim($this->getConfiguration('numero'));
+		$recipient = (isset($options['number']) && trim($options['number']) != '') ? trim($options['number']) : $sender;
 		// "styled" demande à l'API d'interpréter le balisage du message : **gras**, *italique*,
-      	// `monospace`, ||spoiler||. Défaut "normal", donc aucun changement pour les envois existants.
-      	// Liste blanche : $options vient d'un scénario et finit interpolé dans une commande shell.
+		// `monospace`, ||spoiler||. Défaut "normal", donc aucun changement pour les envois existants.
 		$textMode = (isset($options['text_mode']) && $options['text_mode'] === 'styled') ? 'styled' : 'normal';
-
-		$curl = 'curl -X POST -H "Content-Type: application/json" \'http://localhost:' .
-				$port . '/v2/send\' -d \'{"message": "' .
-				$message . '", "number": "' . $sender . '", "recipients": [ "' . $recipient . '" ], "text_mode": "' . $textMode . '"}\'';
-		
-		log::add('signal', 'debug', '[ENVOI MESSAGE] Requête:<br/>' . $curl);
-		$send = shell_exec($curl);
-		log::add('signal', 'debug', '[RETOUR MESSAGE] ' . $send);
-
+		$data = array(
+			'message' => isset($options['message']) ? trim($options['message']) : '',
+			'number' => $sender,
+			'recipients' => array($recipient),
+			'text_mode' => $textMode
+		);
+		try {
+			$result = self::callApi('POST', '/v2/send', $data);
+			log::add(__CLASS__, 'debug', '[ENVOI MESSAGE] ' . $result);
+		} catch (Exception $e) {
+			log::add(__CLASS__, 'error', '[ENVOI MESSAGE] ' . $e->getMessage());
+		}
 	}
 
-  	public function removeLocalDevice() {
-		$port = config::byKey('port', 'signal');
-		$sender = trim($this->getConfiguration("numero"));
-
-		$curl = 'curl -X POST -H "Content-Type: application/json" \'http://localhost:' . 
-				$port . '/v1/unregister/' . $sender . '\' -d \'{"delete_account": false, "delete_local_data": true}\''; // ATTENTION SURTOUT PAS delete_account à true, ça supprime des serveurs signal aussi
-		
-		log::add('signal', 'debug', '[REMOVE NUMBER] Requête:<br/>' . $curl);
-		$send = shell_exec($curl);
+	public function removeLocalDevice() {
+		$sender = trim($this->getConfiguration('numero'));
+		// ATTENTION SURTOUT PAS delete_account à true, ça supprime le compte des serveurs signal aussi
+		$data = array('delete_account' => false, 'delete_local_data' => true);
+		try {
+			self::callApi('POST', '/v1/unregister/' . rawurlencode($sender), $data);
+			log::add(__CLASS__, 'debug', '[REMOVE NUMBER] ' . $sender);
+		} catch (Exception $e) {
+			log::add(__CLASS__, 'warning', '[REMOVE NUMBER] ' . $e->getMessage());
+		}
 	}
-	
-  	public function syncContacts() {
-		$port = config::byKey('port', 'signal');
-		$sender = trim($this->getConfiguration("numero"));
 
-		$curl = 'curl -X GET -H "Content-Type: application/json" \'http://localhost:' . 
-				$port . '/v1/identities/' . $sender . '\''; // récupère les contacts signal
-		log::add('signal', 'debug', '[GET CONTACTS] Requête:<br/>' . $curl);
-		$contacts = shell_exec($curl);
-      	if(strlen($contacts) > 5) { // on a reçu quelquechose
-          $arrContacts = json_decode($contacts);
-          
-          if(isset($arrContacts) && is_array($arrContacts)) {
-            $savedContactList = $this->getConfiguration("contactsList");
-            if(empty($savedContactList))
-              $savedContactList = array();
-
-            foreach($arrContacts as $contact) {
-              if($contact->number == $sender || empty($contact->number)) // évite dajouter son propre numéro ou un vide
-                continue;
-              
-              if(in_array($contact->number, array_column($savedContactList, "number"))) // on l'a déjà synchro
-                continue;
-              
-              $newContact = ["number" => $contact->number, "name" => "", "display" => false];
-              log::add('signal', 'debug', '[GET CONTACTS] Sauvegarde contact: ' . json_encode($newContact));
-              $savedContactList[] = $newContact;
-            }
-            //log::add('signal', 'debug', '[GET CONTACTS] Liste actuelle: ' . gettype($savedContactList) . "/" . json_encode($savedContactList));
-            
-            $this->setConfiguration('contactsList', $savedContactList);
-            $this->save(true); // force enregistrement car on est dans le postSave()
-          }
-        }
+	public function syncContacts() {
+		$sender = trim($this->getConfiguration('numero'));
+		if ($sender == '') {
+			return;
+		}
+		try {
+			$arrContacts = json_decode(self::callApi('GET', '/v1/identities/' . rawurlencode($sender)));
+		} catch (Exception $e) {
+			log::add(__CLASS__, 'warning', '[GET CONTACTS] ' . $e->getMessage());
+			return;
+		}
+		if (!is_array($arrContacts)) {
+			return;
+		}
+		$savedContactList = $this->getConfiguration('contactsList');
+		if (empty($savedContactList)) {
+			$savedContactList = array();
+		}
+		foreach ($arrContacts as $contact) {
+			if (empty($contact->number) || $contact->number == $sender) { // évite d'ajouter son propre numéro ou un vide (numéro masqué)
+				continue;
+			}
+			if (in_array($contact->number, array_column($savedContactList, 'number'))) { // déjà synchronisé
+				continue;
+			}
+			$newContact = array('number' => $contact->number, 'name' => '', 'display' => false);
+			log::add(__CLASS__, 'debug', '[GET CONTACTS] Sauvegarde contact: ' . json_encode($newContact));
+			$savedContactList[] = $newContact;
+		}
+		$this->setConfiguration('contactsList', $savedContactList);
+		$this->save(true); // force enregistrement car on est dans le postSave()
 	}
-	
-    public function normalReceive() {
 
-		$port = config::byKey('port', 'signal');
-		$receive = trim($this->getConfiguration("numero"));
+	public function normalReceive() {
+		$number = trim($this->getConfiguration('numero'));
+		if ($number == '') {
+			return;
+		}
+		try {
+			$result = self::callApi('GET', '/v1/receive/' . rawurlencode($number), null, 120);
+		} catch (Exception $e) {
+			log::add(__CLASS__, 'warning', '[RECEIVE] ' . $e->getMessage());
+			return;
+		}
+		log::add(__CLASS__, 'debug', '[RETOUR RECEIVE] ' . $result);
+		$arrayMsg = json_decode($result);
+		if (!is_array($arrayMsg)) {
+			return;
+		}
+		foreach ($arrayMsg as $received) {
+			self::processReceived($received);
+		}
+	}
 
-      	$curl = 'curl -X GET -H "Content-Type: application/json" \'http://localhost:' . 
-          		$port . '/v1/receive/' . $receive . '\'';
-
-		
-		log::add('signal', 'debug', '[RECEIVE] Requête: ' . $curl);
-		$curlret = shell_exec($curl);
-		log::add('signal', 'debug', '[RETOUR RECEIVE] ' . $curlret);
-      
-      	if(strlen($curlret) > 5) { // on a reçu quelquechose depuis la dernière fois
-          $arrayMsg = json_decode($curlret);
-
-          if(isset($arrayMsg) && is_array($arrayMsg)) {
-              $nbNewMsgs = 		sizeof($arrayMsg);
-              $received = 		$arrayMsg[$nbNewMsgs - 1]; // get last message
-              
-              $sourceNumber = 	$received->envelope->sourceNumber;
-              $sourceName = 	$received->envelope->sourceName;
-              $timestamp = 		$received->envelope->timestamp;
-              // suivant is on envoi à nous meme ou non c'est pas la même key dans le json
-              $msg = 				(!empty($received->envelope->dataMessage->message)) ? $received->envelope->dataMessage->message : $received->envelope->syncMessage->sentMessage->message; 
-              $recipientNumber = 	$received->account;
-              $isGroupMessage = 	(!empty($received->envelope->syncMessage->sentMessage->groupInfo) || !empty($received->envelope->dataMessage->groupInfo)) ? true : false;
-
-              if(!is_object($received->exception) && $msg != "" && !$isGroupMessage) {
-               	  $eqLogics = eqLogic::byType('signal');
-                  foreach($eqLogics as $eqLogic) {
-                      $eqNumero = $eqLogic->getConfiguration(null, 'numero');
-                      if($eqNumero['numero'] == $recipientNumber && $msg !== "") { // si présence message et qu'on est sur le numéro destinataire on historique le message
-                          log::add('signal', 'debug', '[RECEIVE] Message entrant, numéro '  . $eqNumero['numero'] . " : " . nl2br($msg));
-                          $cmd = $eqLogic->getCmd(null, 'received');
-                          $cmdRaw = $eqLogic->getCmd(null, 'receivedRaw');
-                          $cmdSourceName = $eqLogic->getCmd(null, 'sourceName');
-                          $cmdSourceNumber = $eqLogic->getCmd(null, 'sourceNumber');
-                          $oldReceivedMsg = $cmd->execCmd();
-
-                          if($oldReceivedMsg == $msg ) { // on force un event intemédiaire pour prise en compte d'un message identique
-                              $cmd->event(" ", null);
-                              $cmdRaw->event(" ", null);
-                              $cmdSourceName->event(" ", null);
-                              $cmdSourceNumber->event(" ", null);
-                          }
-                          $msg = htmlentities($msg);
-                          $msg = preg_replace("/\\r\\n/u", "\n", $msg);
-                          if(strlen($msg) > 115) {
-                            $msg = substr($msg, 0, 115) . "...";
-                          }
-                          $cmd->event($msg, null);
-                          $cmdSourceNumber->event($sourceNumber, null);
-
-                          if($sourceName != "")
-                              $cmdSourceName->event($sourceName, null);
-
-                          // les commandes sont limitées à 255chars dans la BDD, impossible de stocker le json entier donc je prends que quelques éléments
-                          $moreDatas = Array('sourceNumber' => $sourceNumber, 'sourceName' => $sourceName, 'timestamp' => $timestamp);
-                          $cmdRaw->event(json_encode($moreDatas), null);
-                          break;
-                      }
-                  } // fin foreach
-              } // msg non vide
-          } // fin isset 
-        }
-    }
-  
 	public function sendFile($options) {
-      	/*
-        //
-        // A PARTIR DE l'API 0.65, possibilité de customiser le nom du filename, code:
-        // https://github.com/bbernhard/signal-cli-rest-api/blob/master/src/api/api.go#L99
-        //
-        // api.SendMessageV2{
-		//	base64_attachments	[
-				example: List [ "<BASE64 ENCODED DATA>", "data:<MIME-TYPE>;base64<comma><BASE64 ENCODED DATA>", "data:<MIME-TYPE>;filename=<FILENAME>;base64<comma><BASE64 ENCODED DATA>" ]
-        //  ]
-        
-        */
-		log::add('signal', 'debug', "[sendFile Options] " . json_encode($options));
-		$port = config::byKey('port', 'signal');
-            
-      	if(!(isset($options['file'])) && !(isset($options['files']))) {
-			$file = "";
-        } else {
-          if(isset($options['file'])) {
-          	if($options['file'] == "") {
-              $file = 'error';
-            } else {
-              $file = $options['file'];
-            }
-          } elseif(isset($options['files'])) {
-          	if(sizeof($options['files']) == 0) {
-              $file = 'error';
-            } else {
-                $file = $options['files'][0]; // 1 seule pièce jointe, à voir si possibilité de multiples fichiers dans le futur
-            }
-          } else {
-            $file = 'error';
-          }
-        }
+		log::add(__CLASS__, 'debug', '[sendFile Options] ' . json_encode($options));
+		$file = '';
+		if (isset($options['file'])) {
+			$file = ($options['file'] == '') ? 'error' : $options['file'];
+		} elseif (isset($options['files'])) {
+			// 1 seule pièce jointe, à voir si possibilité de multiples fichiers dans le futur
+			$file = (!is_array($options['files']) || count($options['files']) == 0) ? 'error' : $options['files'][0];
+		}
+		if ($file == 'error') { // quand on passe une commande et qu'elle est en erreur
+			log::add(__CLASS__, 'warning', __('Erreur sur la commande utilisée pour envoyer un fichier', __FILE__));
+			return;
+		}
 
-        $attachement = $file;
-      	log::add('signal', 'debug', 'file: '. $attachement);
-        $message = trim($options['message']);
-      
-      	if($attachement == 'error') { // quand on passe une commande et qu'elle est en erreur
-			log::add('signal', 'warning', "Erreur sur la commande utilisée pour envoyer un fichier.");
-          	return;
-        }
-      
-      
-		$tmpFolder = jeedom::getTmpFolder('signal');
-      	// si c'est une url il faut pas récupérer les éventuels arguments pour le nom du fichier
-		$filename = (substr($attachement, 0, 4) == 'http') ? basename(parse_url($attachement)['path']) : basename($attachement); 
-      	log::add('signal', 'debug', 'chemin du fichier: '. $filename);
-		$contentFile = @file_get_contents($attachement);
-      
-      	if(!$contentFile || strlen($contentFile) == 0) {
-			log::add('signal', 'warning', "Fichier téléchargé vide (" . $attachement . "). Pas d'envoi possible.");
-          	return;
-        }
-
-      	$writeFile = file_put_contents($tmpFolder . "/" . $filename, $contentFile);
-		log::add('signal', 'debug', 'écriture fichier '. $tmpFolder. "/" . $filename . " => " . round($writeFile/1024/1024, 2) . 'Mo');
-      	// nettoyage des caractères qui passent mal
-      	$cleanedMessage = str_replace("'", "’", $message);
-		$cleanedMessage = str_replace('"', '\\\\\\"', $cleanedMessage);
-		
-      	//log::add('signal', 'debug', "message : " . $cleanedMessage);
-		$cleanedMessage = preg_replace("/\r\n|\r|\n/", "\\r\\n", $cleanedMessage);
-      	//log::add('signal', 'debug', "message2 : " . $cleanedMessage);
-
-		$sender = trim($this->getConfiguration("numero"));
-		$recipient = isset($options['number']) ? trim($options['number']) : $sender;
-
+		$sender = trim($this->getConfiguration('numero'));
+		$recipient = (isset($options['number']) && trim($options['number']) != '') ? trim($options['number']) : $sender;
 		// Même option que dans send(), sans quoi le balisage fonctionnerait sur un message seul et
-      	// disparaîtrait dès qu'on y joint un fichier.
+		// disparaîtrait dès qu'on y joint un fichier.
 		$textMode = (isset($options['text_mode']) && $options['text_mode'] === 'styled') ? 'styled' : 'normal';
-		
-		$curl = 'B64TEMPFILE="$(' . system::getCmdSudo() . 'base64 ' . $tmpFolder . "/" . $filename .')" ' . //on met le fichier en b64 dans une variable
-          		'&& printf \'{"message": "%s", "base64_attachments": ["\'"$B64TEMPFILE"\'"], "number": "' . $sender . '", "recipients": [ "' . $recipient . '" ], "text_mode": "' . $textMode . '"}\' "' . $cleanedMessage . '" | ' . // on prépare le json à envoyer à l'api
-				'curl -X POST -H "Content-Type: application/json" -d @- \'http://localhost:' . $port . '/v2/send\''; // envoi du pipe à l'api
+		$data = array(
+			'message' => isset($options['message']) ? trim($options['message']) : '',
+			'number' => $sender,
+			'recipients' => array($recipient),
+			'text_mode' => $textMode
+		);
 
-		log::add('signal', 'debug', '[ENVOI MESSAGE] Requête:<br/>' . $curl);
-		$send = shell_exec($curl);
-		log::add('signal', 'debug', '[RETOUR MESSAGE] ' . $send);
-		@unlink($tmpFolder . "/" . $filename);
+		if ($file != '') {
+			// si c'est une url il ne faut pas récupérer les éventuels arguments pour le nom du fichier
+			$filename = (substr($file, 0, 4) == 'http') ? basename(parse_url($file, PHP_URL_PATH)) : basename($file);
+			$contentFile = @file_get_contents($file);
+			if ($contentFile === false || strlen($contentFile) == 0) {
+				log::add(__CLASS__, 'warning', __('Fichier vide ou introuvable, pas d\'envoi possible', __FILE__) . ' : ' . $file);
+				return;
+			}
+			$finfo = new finfo(FILEINFO_MIME_TYPE);
+			$mime = $finfo->buffer($contentFile);
+			if ($mime === false || $mime == '') {
+				$mime = 'application/octet-stream';
+			}
+			log::add(__CLASS__, 'debug', '[ENVOI FICHIER] ' . $filename . ' (' . $mime . ', ' . round(strlen($contentFile) / 1024 / 1024, 2) . 'Mo)');
+			$data['base64_attachments'] = array('data:' . $mime . ';filename=' . self::cleanFilename($filename) . ';base64,' . base64_encode($contentFile));
+			unset($contentFile);
+		}
+
+		try {
+			$result = self::callApi('POST', '/v2/send', $data, 120);
+			log::add(__CLASS__, 'debug', '[RETOUR MESSAGE] ' . $result);
+		} catch (Exception $e) {
+			log::add(__CLASS__, 'error', '[ENVOI FICHIER] ' . $e->getMessage());
+		}
 	}
 
 }
@@ -522,9 +724,11 @@ class signalCmd extends cmd {
             $options = arg2array($_options['file']);
 
         if (isset($options['rtspVideo'])) {
-            $save = '/tmp/signal_' . $this->getId() . '.mp4';
-            unlink($save);
-            $cmd = 'ffmpeg -rtsp_transport tcp -loglevel fatal -i "' . $options['rtspVideo'] . '" -c:v copy -bsf:a aac_adtstoasc -y -t 10 -movflags faststart ' . $save;
+            $save = jeedom::getTmpFolder('signal') . '/signal_' . $this->getId() . '.mp4';
+            if (file_exists($save)) {
+                unlink($save);
+            }
+            $cmd = 'ffmpeg -rtsp_transport tcp -loglevel fatal -i ' . escapeshellarg($options['rtspVideo']) . ' -c:v copy -bsf:a aac_adtstoasc -y -t 10 -movflags faststart ' . escapeshellarg($save);
             shell_exec($cmd);
             unset($_options['file']);
             $_options['files'][] = $save;
@@ -540,9 +744,7 @@ class signalCmd extends cmd {
             $eqLogic->sendFile($_options);
             break;
             default:
-            throw new Error('This should not append!');
-            log::add('signal', 'warning', 'Error while executing cmd ' . $this->getLogicalId());
-            break;
+            throw new Exception(__('Commande inconnue', __FILE__) . ' : ' . $this->getLogicalId());
         }
     }
 
@@ -552,9 +754,9 @@ class signalCmd extends cmd {
         if ($_version != 'scenario') 
             return parent::getWidgetTemplateCode($_version, $_clean, $_widgetName);
         if ($this->getConfiguration('type') == 'sendWithAttachements')
-            $data = getTemplate('core', 'scenario', 'cmd.sendWithAttachements', 'signal');
+            $data = translate::exec(getTemplate('core', 'scenario', 'cmd.sendWithAttachements', 'signal'), 'plugins/signal/core/template/scenario/cmd.sendWithAttachements.html');
         if ($this->getConfiguration('type') == 'send')
-            $data = getTemplate('core', 'scenario', 'cmd.send', 'signal');
+            $data = translate::exec(getTemplate('core', 'scenario', 'cmd.send', 'signal'), 'plugins/signal/core/template/scenario/cmd.send.html');
 
         if (!is_null($data)) {
             $eqLogics = eqLogic::byType('signal'); // on récup les numéros enregistrés
@@ -563,23 +765,23 @@ class signalCmd extends cmd {
           	$optionsContacts = "";
             foreach($eqLogics as $eqLogic) {
                 if($eqLogic->getIsEnable()) { // que les actifs
-                    $number = $eqLogic->getConfiguration(null, 'numero');
-                    $group = $eqLogic->getConfiguration(null, 'id');
+                    $number = $eqLogic->getConfiguration('numero');
+                    $group = $eqLogic->getConfiguration('id');
                   	$contacts = $eqLogic->getConfiguration('contactsList');
                   
-                    if(!empty($number['numero']))
-                        $optionsNumbers .= '<option value="' . $number['numero'] . '">' . $number['numero'] . ' ( ' . $eqLogic->getName() . ' )</option>';
+                    if(!empty($number))
+                        $optionsNumbers .= '<option value="' . htmlspecialchars($number, ENT_QUOTES) . '">' . htmlspecialchars($number) . ' ( ' . htmlspecialchars($eqLogic->getName()) . ' )</option>';
                   
-                    if(!empty($group['id']))
-                        $optionsGroups .= '<option value="' . $group['id'] . '">' . $eqLogic->getName() . '</option>';
+                    if(!empty($group))
+                        $optionsGroups .= '<option value="' . htmlspecialchars($group, ENT_QUOTES) . '">' . htmlspecialchars($eqLogic->getName()) . '</option>';
                   
                   	if(!empty($contacts)) {
                       	// on filtre pour avoir que ceux à afficher
                       	$contacts = array_filter($contacts, function($k) {
-                            return $k['display'] === true;
+                            return !empty($k['display']);
                           });
                       	foreach($contacts as $contact) {  	                          
-                      		$optionsContacts .= '<option value="' . $contact['number'] .'">' . $contact['number'] . ' ( ' . $contact['name'] . ' )</options>';
+                      		$optionsContacts .= '<option value="' . htmlspecialchars($contact['number'], ENT_QUOTES) . '">' . htmlspecialchars($contact['number']) . ' ( ' . htmlspecialchars($contact['name']) . ' )</option>';
                         }
                       }
                   	
@@ -587,18 +789,18 @@ class signalCmd extends cmd {
             }
 
             if(empty($optionsNumbers))
-                $optionsNumbers = '<option value="">Aucun équipement détecté</option>';
+                $optionsNumbers = '<option value="">' . __('Aucun équipement détecté', __FILE__) . '</option>';
 
             if(!empty($optionsGroups))
-                $optionsNumbers .= '<optgroup label="Groupes">' . $optionsGroups . '</optgroup>';
+                $optionsNumbers .= '<optgroup label="' . __('Groupes', __FILE__) . '">' . $optionsGroups . '</optgroup>';
           
           	if(!empty($optionsContacts))
-              	$optionsNumbers .= '<optgroup label="Contacts">' . $optionsContacts . '</optgroup>';
+              	$optionsNumbers .= '<optgroup label="' . __('Contacts', __FILE__) . '">' . $optionsContacts . '</optgroup>';
 
             $data = str_replace("#possibleNumbers#", $optionsNumbers, $data);
-            if (version_compare(jeedom::version(),'4.2.0','>=')) {
-                if(!is_array($data)) return array('template' => $data, 'isCoreWidget' => false);
-            } else return $data;
+            if (!is_array($data)) {
+                return array('template' => $data, 'isCoreWidget' => false);
+            }
         }
         return parent::getWidgetTemplateCode($_version, $_clean, $_widgetName);
     }

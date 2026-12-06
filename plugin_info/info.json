@@ -2,11 +2,22 @@
 	"id" : "signal",
 	"name" : "Signal Messenger",
 	"description" : {
-		"fr_FR": "Plugin Jeedom permettant de recevoir et envoyer des messages via l'API Signal"
+		"fr_FR": "Plugin Jeedom permettant de recevoir et envoyer des messages via l'API Signal",
+		"en_US": "Jeedom plugin to receive and send messages through the Signal API",
+		"es_ES": "Plugin de Jeedom para recibir y enviar mensajes a través de la API de Signal",
+		"de_DE": "Jeedom-Plugin zum Empfangen und Senden von Nachrichten über die Signal-API",
+		"ru_RU": "Плагин Jeedom для получения и отправки сообщений через API Signal",
+		"it_IT": "Plugin Jeedom per ricevere e inviare messaggi tramite l'API Signal",
+		"pt_PT": "Plugin Jeedom para receber e enviar mensagens através da API Signal"
 	},
-	"licence" : "AGPL",
+	"licence" : "GPL",
 	"author" : "DDelec24",
-	"require" : "4.2",
+	"require" : "4.4",
+	"requireOsVersion" : "12",
+	"os" : {
+		"min" : 12,
+		"max" : 13.99
+	},
 	"category" : "communication",
 	"hasDependency" : true,
 	"hasOwnDeamon" : true,
@@ -24,9 +35,7 @@
 		"es_ES",
 		"de_DE",
 		"ru_RU",
-		"id_ID",
 		"it_IT",
-		"ja_JP",
 		"pt_PT"
 	],
 	"compatibility": [

@@ -57,13 +57,13 @@ function addCmdToTable(_cmd) {
 	tr += '<div style="margin-top:7px;">'
 	tr += '<input class="tooltips cmdAttr form-control input-sm" data-l1key="configuration" data-l2key="minValue" placeholder="{{Min}}" title="{{Min}}" style="width:30%;max-width:80px;display:inline-block;margin-right:2px;">'
 	tr += '<input class="tooltips cmdAttr form-control input-sm" data-l1key="configuration" data-l2key="maxValue" placeholder="{{Max}}" title="{{Max}}" style="width:30%;max-width:80px;display:inline-block;margin-right:2px;">'
-	tr += '<input class="tooltips cmdAttr form-control input-sm" data-l1key="unite" placeholder="Unité" title="{{Unité}}" style="width:30%;max-width:80px;display:inline-block;margin-right:2px;">'
+	tr += '<input class="tooltips cmdAttr form-control input-sm" data-l1key="unite" placeholder="{{Unité}}" title="{{Unité}}" style="width:30%;max-width:80px;display:inline-block;margin-right:2px;">'
 	tr += '</div>'
 	tr += '</td>'
 	tr += '<td>'
 	if (is_numeric(_cmd.id)) {
 		tr += '<a class="btn btn-default btn-xs cmdAction" data-action="configure"><i class="fas fa-cogs"></i></a> '
-		tr += '<a class="btn btn-default btn-xs cmdAction" data-action="test"><i class="fas fa-rss"></i> Tester</a>'
+		tr += '<a class="btn btn-default btn-xs cmdAction" data-action="test"><i class="fas fa-rss"></i> {{Tester}}</a>'
 	}
 	tr += '<i class="fas fa-minus-circle pull-right cmdAction cursor" data-action="remove" title="{{Supprimer la commande}}"></i></td>'
 	tr += '</tr>'
@@ -104,17 +104,26 @@ $("#modalContacts").on("click", function(e) {
 	$('#md_modal').load('index.php?v=d&plugin=signal&modal=modal.contacts&eqLogic_id=' + $(".eqLogicAttr[data-l1key=id]").val()).dialog('open');
 });
 
+// QR code de liaison : récupéré par jeedom, l'API n'étant accessible qu'en local
+$("#bt_signalQrCode").off('click').on("click", function(e) {
+	e.preventDefault();
+	$('#md_modal').dialog({title: "{{Associer mon téléphone avec l'Api}}"});
+	$('#md_modal').load('index.php?v=d&plugin=signal&modal=modal.qrcode&eqLogic_id=' + $(".eqLogicAttr[data-l1key=id]").val()).dialog('open');
+});
+
 function printEqLogic(_eqLogic) {
 	let eqLogic = _eqLogic.id;
-	let colorCheck = (paramsSignal[eqLogic] !== undefined) ? paramsSignal[eqLogic]['colorCheck'] : 'red';
-	let classCheck = (paramsSignal[eqLogic] !== undefined) ? paramsSignal[eqLogic]['classCheck'] : "fa-times-circle";
-	
+	// un équipement nouvellement créé ou non lié à Signal n'a pas d'entrée dans paramsSignal
+	let params = (typeof paramsSignal !== 'undefined' && paramsSignal !== null && paramsSignal[eqLogic] !== undefined) ? paramsSignal[eqLogic] : {};
+	let colorCheck = (params['colorCheck'] !== undefined) ? params['colorCheck'] : 'red';
+	let classCheck = (params['classCheck'] !== undefined) ? params['classCheck'] : 'fa-times-circle';
+
 	$('.checkNumberLinked').removeClass("fa-check-circle").removeClass("fa-times-circle");
 	$('.checkNumberLinked').attr('style', "color: " + colorCheck + " !important").addClass(classCheck);
-	
-	if(paramsSignal[eqLogic]['listSignalGroups'] != undefined && colorCheck != "red") {
+
+	if(params['listSignalGroups'] !== undefined && colorCheck != "red") {
 		$('.divSignalGroups').show();
-		$('.resultSignalGroups').html('<i class="fa fa-sync getSignalGroups" aria-hidden="true"></i> &nbsp;' +paramsSignal[eqLogic]['listSignalGroups']);
+		$('.resultSignalGroups').html('<i class="fa fa-sync getSignalGroups" aria-hidden="true"></i> &nbsp;' + params['listSignalGroups']);
 		bindSync();   
 	} else {
 		$('.divSignalGroups').hide();
@@ -124,7 +133,7 @@ function printEqLogic(_eqLogic) {
 }
 
 function bindSync() {
-	$('.getSignalGroups').on('click', function(e) {
+	$('.getSignalGroups').off('click').on('click', function(e) {
 		e.preventDefault();
 		$.ajax({
 			type: "POST",

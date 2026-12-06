@@ -111,28 +111,8 @@ function installSignalDocker() {
 		include_file('core', 'docker2', 'class', 'docker2');
 	}
 
-// on va exécuter le container avec l'id de notre www-data, évite des problemes de droits
-	$uid = shell_exec('sudo id -u www-data');
-	$guid = shell_exec('sudo id -g www-data');
-
-	// redonne le chmod executable à l'entrypoint
-	$addX = shell_exec(system::getCmdSudo() . " chmod +x " . realpath(__DIR__ . '/../../') . "/data/entrypoint.sh");
-
-	// préparation du fichier docker compose
-	$compose = file_get_contents(realpath(__DIR__ . '/../../') . '/resources/docker-compose.yaml');
-	$compose = str_replace('#jeedom_path#', realpath(__DIR__ . '/../../'), $compose);
-
-	$compose = str_replace('#userid#', trim($uid), $compose);
-	$compose = str_replace('#groupid#', trim($guid), $compose);
-	
-	$port = trim(config::byKey('port', 'signal'));
-	$port = '      - ' . (($port == "") ? 8099 : $port) . ":8080\n";
-	$compose = str_replace('#ports#', $port, $compose);
-
-
-	$mode = trim(config::byKey('jsonrpc', 'signal'));
-
-	$compose = str_replace('#mode#', (($mode == 1) ? "json-rpc" : "normal"), $compose);
+	signal::prepareDockerData();
+	$compose = signal::getDockerCompose();
 
 	$docker = eqLogic::byLogicalId('1::signal', 'docker2');
 	if (!is_object($docker)) {
@@ -159,30 +139,23 @@ function installSignalDocker() {
 }
 
 function getSignalGroups($eqLogic) {
-	if (!class_exists('docker2')) {
-		include_file('core', 'docker2', 'class', 'docker2');
-	}
-
-	$port = config::byKey('port', 'signal');
 	$eq = signal::byId($eqLogic);
+	if (!is_object($eq)) {
+		throw new Exception(__('Equipement introuvable', __FILE__) . ' : ' . $eqLogic);
+	}
 	$number = trim($eq->getConfiguration('numero'));
 
-	$curl = 'curl -X GET -H "Content-Type: application/json" \'http://localhost:' . $port . '/v1/groups/' . $number . '\'';
-
-	log::add('signal', 'debug', '[GROUPS] Envoi Requête:<br/>' . $curl);
-	$send = shell_exec($curl);
-	$jsonGroups = json_decode($send, true);
+	$send = signal::callApi('GET', '/v1/groups/' . rawurlencode($number));
 	log::add('signal', 'debug', '[GROUPS] Retour: ' . $send);
-	$arrInternalIds = [];
-
-	if(array_key_exists('error', $jsonGroups)) {
-		log::add('signal', 'warning', '[GROUPS] Error : ' . $jsonGroups['error']);
-		return false;
+	$jsonGroups = json_decode($send, true);
+	if (!is_array($jsonGroups)) {
+		throw new Exception(__('Réponse invalide de l\'API Signal', __FILE__));
 	}
+	$arrInternalIds = [];
 
 	// ADD groups
 	foreach($jsonGroups as $group) {
-		$groupName = $group['name'];
+		$groupName = trim(strip_tags($group['name'])); // nom choisi par n'importe quel membre du groupe
 		log::add('signal', 'debug', '[GROUPS] Sync ' . $groupName);
 		if($groupName != "") {
 			$arrInternalIds[] = $group['internal_id'];
@@ -220,14 +193,23 @@ function getSignalGroups($eqLogic) {
 
 function updateSignalContacts($eqLogic, $arrContacts) {
 	$eq = signal::byId($eqLogic);
-	$sender = trim($eq->getConfiguration("numero"));
-  
-	if(isset($arrContacts) && is_array($arrContacts)) {
-      foreach($arrContacts as $k => $contact) {
-        $arrContacts[$k]['display'] = ($contact['display'] == "true") ? true : false; // string to bool trick
-      }
-
-      $eq->setConfiguration('contactsList', $arrContacts);
-      $eq->save(true);
+	if (!is_object($eq)) {
+		throw new Exception(__('Equipement introuvable', __FILE__) . ' : ' . $eqLogic);
 	}
+	if (!is_array($arrContacts)) {
+		return;
+	}
+	$contacts = array();
+	foreach ($arrContacts as $contact) {
+		if (!is_array($contact) || empty($contact['number'])) {
+			continue;
+		}
+		$contacts[] = array(
+			'number' => trim($contact['number']),
+			'name' => isset($contact['name']) ? trim($contact['name']) : '',
+			'display' => (isset($contact['display']) && $contact['display'] == 'true') // string to bool trick
+		);
+	}
+	$eq->setConfiguration('contactsList', $contacts);
+	$eq->save(true);
 }

@@ -1,19 +1,22 @@
-version: "3"
 services:
   signal:
     image: bbernhard/signal-cli-rest-api:0.102
     restart: always
     container_name: signal
-    privileged: true
+    # depuis la 0.102 (s6-overlay, rootless), l'image ne passe plus par /entrypoint.sh :
+    # le container est lancé directement avec l'uid/gid de www-data pour que jeedom puisse lire les données
+    user: "#userid#:#groupid#"
     environment:
-      - MODE=#mode# # supported modes: json-rpc, native, normal
-      - SIGNAL_CLI_UID=#userid#
-      - SIGNAL_CLI_GID=#groupid#
+      - MODE=#mode# # json-rpc-native, ou normal sur ARM 32 bits (pas de binaire natif), voir signal::getApiMode()
     ports:
-#ports# #map docker port 8080 to host port 8080.
+#ports# # port de l'API publié uniquement sur 127.0.0.1 (pas d'authentification sur l'API)
     volumes:
       - "/etc/timezone:/etc/timezone:ro"
       - "/etc/localtime:/etc/localtime:ro"
-      - "#jeedom_path#/data/signal-cli-config:/home/.local/share/signal-cli"
-      - "#jeedom_path#/data/entrypoint.sh:/entrypoint.sh"
       # map "signal-cli-config" folder on host system into docker container. the folder contains the password and cryptographic keys when a new number is registered
+      - "#jeedom_path#/data/signal-cli-config:/home/.local/share/signal-cli"
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      # répertoire d'exécution de s6-overlay, accessible en écriture par l'utilisateur du container
+      - /run:exec,size=64m,uid=#userid#,gid=#groupid#,mode=0755

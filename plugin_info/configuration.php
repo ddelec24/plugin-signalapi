@@ -22,12 +22,9 @@ if (!isConnect()) {
 	die();
 }
 
-// Vérifie si le container a déjà enregistré un numéro et donc autoriser le passage en json-rpc
-$fileAccounts = realpath(__DIR__ . '/../')  . '/data/signal-cli-config/data/accounts.json';
-$eqLogics = eqLogic::byType('signal', true);
-$displayMoreOptions = false;
-if(file_exists($fileAccounts) && count($eqLogics) > 0)
-	$displayMoreOptions = true;
+// Mode de l'API : json-rpc-native (réception temps réel), ou normal sur ARM 32 bits
+$isJsonRpcMode = signal::isJsonRpcMode();
+$isDeamonNeeded = signal::isDeamonNeeded();
 
 // Vérifie si docker signal actif
 $dockerContainer = eqLogic::byLogicalId('1::signal', 'docker2');
@@ -55,22 +52,6 @@ $isDockerRunning = trim(shell_exec(system::getCmdSudo() . ' pidof dockerd'));
 	</div>
 	<fieldset>
 		<div class="form-group">
-			<label class="col-md-4 control-label">{{Port socket interne}}
-				<sup><i class="fas fa-question-circle tooltips" title="{{Ne changez que si vous avez des difficultés (port déjà utilisé, accès refusé...), 55099 par défaut}}"></i></sup>
-			</label>
-			<div class="col-md-4">
-				<input class="configKey form-control" data-l1key="socketport">
-			</div>
-		</div>
-		<div class="form-group">
-			<label class="col-md-4 control-label">{{Cycle (s)}}
-				<sup><i class="fas fa-question-circle tooltips" title="{{0.3 par défaut. Ne touchez que si nécessaire.}}"></i></sup>
-			</label>
-			<div class="col-md-4">
-				<input class="configKey form-control" data-l1key="cycle">
-			</div>
-		</div>
-		<div class="form-group">
 			<label class="col-md-4 control-label">{{Port utilisé pour le docker}}
 				<sup><i class="fas fa-question-circle tooltips" title="{{Ne changez que si vous avez des difficultés (port déjà utilisé, accès refusé...), 8099 par défaut}}"></i></sup>
 			</label>
@@ -80,34 +61,18 @@ $isDockerRunning = trim(shell_exec(system::getCmdSudo() . ' pidof dockerd'));
 		</div>
 		<hr />
 		
-		<?php 
-		if($displayMoreOptions) { 
-				//$eqLogics = eqLogic::byType('signal', true);
-			$listAvailableNumbers = "";
-			foreach($eqLogics as $eqLogic) {
-				$listAvailableNumbers .= '<option value="' . $eqLogic->getConfiguration('numero') . '">' . $eqLogic->getConfiguration('numero') . ' (' . $eqLogic->getName() . ')</option>' . PHP_EOL;
-			}
-			
-			?>
-			<div class="form-group">
-				<label class="col-md-4 control-label">{{Réception des messages}}
-					<sup><i class="fas fa-question-circle tooltips" title="{{Permettre la réception en temps réel des messages (consomme plus de ressources).<br /> Après changement, sauvegardez la configuration et appuyez de nouveau sur Installation/Réinstallation du service.}}"></i></sup>
-				</label>
-				<div class="col-md-4">
-					<input type="checkbox" class="configKey form-control" data-l1key="jsonrpc" />
-				</div>
+		<div class="form-group">
+			<label class="col-md-4 control-label">{{Mode de l'API}}
+				<sup><i class="fas fa-question-circle tooltips" title="{{Déterminé automatiquement selon l'architecture de la box}}"></i></sup>
+			</label>
+			<div class="col-md-7">
+				<?php if ($isJsonRpcMode) { ?>
+					<span class="label label-success">json-rpc-native</span> {{Réception des messages en temps réel}}
+				<?php } else { ?>
+					<span class="label label-warning">normal</span> {{ARM 32 bits : pas de réception en temps réel, les messages sont récupérés une fois par jour}}
+				<?php } ?>
 			</div>
-			<div class="form-group displayListenNumber">
-				<label class="col-md-4 control-label">{{Numéro en écoute}}
-					<sup><i class="fas fa-question-circle tooltips" title="{{C'est le numéro qui sera utilisé pour récupérer les messages dans jeedom}}"></i></sup>
-				</label>
-				<div class="col-md-4">
-					<select class="configKey form-control" data-l1key="listenNumber">
-						<?=$listAvailableNumbers?>
-					</select>
-				</div>
-			</div>
-		<?php }	?>
+		</div>
 
 		
 		<div class="form-group">
@@ -124,31 +89,44 @@ $isDockerRunning = trim(shell_exec(system::getCmdSudo() . ' pidof dockerd'));
 </form>
 
 
+<?php if (!$isDeamonNeeded) { ?>
+<style>
+	/* démon inutile (ARM 32 bits ou aucun numéro configuré) : on masque son encart pour ne pas afficher un NOK trompeur */
+	.col-md-6:has(> .panel #div_plugin_deamon) {
+		display: none !important;
+	}
+	.row:has(#div_plugin_deamon) > .col-md-6:has(#div_plugin_dependancy) {
+		width: 100% !important;
+	}
+</style>
+<?php } ?>
+
 <script>
 
 	if("<?=$isDockerRunning?>" == "")
 		$('.errorDockerRunning').show();
 
-	// affichage au chargement de la page
-    if($('.configKey[data-l1key=jsonrpc]').is(':checked')) {
-      $('.displayListenNumber').show();
-    } else {
-      $('.displayListenNumber').hide();
-    }
+	var signalIsDeamonNeeded = <?= ($isDeamonNeeded) ? 'true' : 'false' ?>;
 
-	// Affichage au changement
-	$('.configKey[data-l1key=jsonrpc]').on('change', function() {
-		
-		if($(this).is(':checked')) {
-			$('.displayListenNumber').show();
-		} else {
-			$('.displayListenNumber').hide();
-		}
-		
-	});
+	function signalLoading(_show) {
+		_show ? domUtils.showLoading() : domUtils.hideLoading();
+	}
 
 	$('#btnInstallSignalDocker').off('click').on('click', function() {
-		jeedom.plugin.deamonStop({id: 'signal'});
+		var btn = $(this);
+		if (btn.hasClass('disabled')) {
+			return;
+		}
+		var btnHtml = btn.html();
+		btn.addClass('disabled').html('<i class="fas fa-spinner fa-spin"></i> {{Installation en cours...}}');
+		$('#div_alert').showAlert({
+			message: "{{Installation du service en cours, merci de patienter. Le premier téléchargement de l'image Docker peut prendre plusieurs minutes.}}",
+			level: 'warning'
+		});
+		signalLoading(true);
+		if (signalIsDeamonNeeded) {
+			jeedom.plugin.deamonStop({id: 'signal'});
+		}
 		$.ajax({
 			type: "POST",
 			url: "plugins/signal/core/ajax/signal.ajax.php",
@@ -156,6 +134,8 @@ $isDockerRunning = trim(shell_exec(system::getCmdSudo() . ' pidof dockerd'));
 				action: "installSignalDocker"
 			},
 			dataType: 'json',
+			timeout: 900000, // téléchargement de l'image possible
+			global: false,
 			error: function(request, status, error) {
 				handleAjaxError(request, status, error);
 			},
@@ -166,19 +146,23 @@ $isDockerRunning = trim(shell_exec(system::getCmdSudo() . ' pidof dockerd'));
 						level: 'danger'
 					});
 					return;
-				} else {
-					if (window.toastr && typeof window.toastr.clear === "function") {
-						window.toastr.clear()
-					}
-					$('.pluginDisplayCard[data-plugin_id=' + $('#span_plugin_id').text() + ']').click();
-					var infoDeamon = $('.configKey[data-l1key=jsonrpc]').is(':checked') ? "{{Merci de patienter, le démon devrait démarrer sous peu.}}" : "{{Le démon n'a pas besoin de démarrer. Tout est opérationnel.}}";
-					$('#div_alert').showAlert({
-						message: '{{Mise en route réussie. }}' + infoDeamon,
-						level: 'success'
-					});
-
+				}
+				if (window.toastr && typeof window.toastr.clear === "function") {
+					window.toastr.clear()
+				}
+				var infoDeamon = signalIsDeamonNeeded ? "{{Merci de patienter, le démon devrait démarrer sous peu.}}" : "{{Le démon n'a pas besoin de démarrer. Tout est opérationnel.}}";
+				$('#div_alert').showAlert({
+					message: '{{Mise en route réussie. }}' + infoDeamon,
+					level: 'success'
+				});
+				if (signalIsDeamonNeeded) {
 					jeedom.plugin.deamonStart({id: 'signal'});
 				}
+				$('.pluginDisplayCard[data-plugin_id=' + $('#span_plugin_id').text() + ']').click();
+			},
+			complete: function() {
+				signalLoading(false);
+				btn.removeClass('disabled').html(btnHtml);
 			}
 		});
 	});
