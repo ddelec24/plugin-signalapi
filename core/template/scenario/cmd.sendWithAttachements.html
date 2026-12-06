@@ -23,8 +23,19 @@
           <select style="width: 300px; height: 35px" class="form-control expressionAttr ta_autosize" rows="1" data-l1key="options" data-l2key="number" data-cmd_id="#id#" data-uid="#uid#">#possibleNumbers#</select>
 </div>
 
+
+<div class="input-group input-group-sm" style="width: 100%; padding-top: 1px">
+	<span class="input-group-addon roundedLeft" style="width: 100px">{{Mise en forme}}</span>
+	<span class="input-group-addon roundedRight" style="text-align: left">
+		<label class="checkbox-inline" style="margin: 0"><input type="checkbox" class="expressionAttr" data-l1key="options" data-l2key="styled" data-cmd_id="#id#" data-uid="#uid#"/> {{**gras**, *italique*, ~barré~, `monospace`, ||spoiler||}}</label>
+	</span>
+</div>
+
 <script>
   $('.expressionAttr[data-l1key=options][data-l2key=number][data-uid=#uid#]').val("#number#").change(); // on sélectionne le numéro enregistré
+  if ('#styled#' == '1') { // mise en forme enregistrée (décochée par défaut)
+    $('.expressionAttr[data-l1key=options][data-l2key=styled][data-uid=#uid#]').prop('checked', true);
+  }
   
   
   $('.listEquipementInfo[data-uid=#uid#]').on('click', function () {

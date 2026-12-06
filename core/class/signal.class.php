@@ -569,13 +569,24 @@ class signal extends eqLogic {
 
 	/*     * **********************Getteur Setteur*************************** */
 
+	// "styled" demande à l'API d'interpréter le balisage du message : **gras**, *italique*, ~barré~,
+	// `monospace`, ||spoiler||. Activé par la case "Mise en forme" du scénario (options styled = 1)
+	// ou par code (text_mode = styled). Défaut "normal", donc aucun changement pour les envois existants.
+	public static function getTextMode($_options) {
+		if (isset($_options['text_mode']) && $_options['text_mode'] === 'styled') {
+			return 'styled';
+		}
+		if (isset($_options['styled']) && $_options['styled'] == 1) {
+			return 'styled';
+		}
+		return 'normal';
+	}
+
 	public function send($options) {
 		log::add(__CLASS__, 'debug', '[send Options] ' . json_encode($options));
 		$sender = trim($this->getConfiguration('numero'));
 		$recipient = (isset($options['number']) && trim($options['number']) != '') ? trim($options['number']) : $sender;
-		// "styled" demande à l'API d'interpréter le balisage du message : **gras**, *italique*,
-		// `monospace`, ||spoiler||. Défaut "normal", donc aucun changement pour les envois existants.
-		$textMode = (isset($options['text_mode']) && $options['text_mode'] === 'styled') ? 'styled' : 'normal';
+		$textMode = self::getTextMode($options);
 		$data = array(
 			'message' => isset($options['message']) ? trim($options['message']) : '',
 			'number' => $sender,
@@ -672,9 +683,7 @@ class signal extends eqLogic {
 
 		$sender = trim($this->getConfiguration('numero'));
 		$recipient = (isset($options['number']) && trim($options['number']) != '') ? trim($options['number']) : $sender;
-		// Même option que dans send(), sans quoi le balisage fonctionnerait sur un message seul et
-		// disparaîtrait dès qu'on y joint un fichier.
-		$textMode = (isset($options['text_mode']) && $options['text_mode'] === 'styled') ? 'styled' : 'normal';
+		$textMode = self::getTextMode($options);
 		$data = array(
 			'message' => isset($options['message']) ? trim($options['message']) : '',
 			'number' => $sender,

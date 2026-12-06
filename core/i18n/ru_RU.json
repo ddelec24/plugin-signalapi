@@ -35,13 +35,17 @@
         "Vous n'êtes pas autorisé à effectuer cette action": "У вас нет прав на выполнение этого действия"
     },
     "plugins/signal/core/template/scenario/cmd.send.html": {
+        "**gras**, *italique*, ~barré~, `monospace`, ||spoiler||": "**жирный**, *курсив*, ~зачёркнутый~, `моноширинный`, ||спойлер||",
         "Destinataire": "Получатель",
+        "Mise en forme": "Форматирование",
         "Sélectionner la commande": "Выбрать команду"
     },
     "plugins/signal/core/template/scenario/cmd.sendWithAttachements.html": {
+        "**gras**, *italique*, ~barré~, `monospace`, ||spoiler||": "**жирный**, *курсив*, ~зачёркнутый~, `моноширинный`, ||спойлер||",
         "Destinataire": "Получатель",
         "Fichier": "Файл",
         "Message": "Сообщение",
+        "Mise en forme": "Форматирование",
         "Sélectionner la commande": "Выбрать команду"
     },
     "plugins/signal/desktop/js/signal.js": {

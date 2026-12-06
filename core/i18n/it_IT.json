@@ -35,13 +35,17 @@
         "Vous n'êtes pas autorisé à effectuer cette action": "Non sei autorizzato a eseguire questa azione"
     },
     "plugins/signal/core/template/scenario/cmd.send.html": {
+        "**gras**, *italique*, ~barré~, `monospace`, ||spoiler||": "**grassetto**, *corsivo*, ~barrato~, `monospace`, ||spoiler||",
         "Destinataire": "Destinatario",
+        "Mise en forme": "Formattazione",
         "Sélectionner la commande": "Seleziona il comando"
     },
     "plugins/signal/core/template/scenario/cmd.sendWithAttachements.html": {
+        "**gras**, *italique*, ~barré~, `monospace`, ||spoiler||": "**grassetto**, *corsivo*, ~barrato~, `monospace`, ||spoiler||",
         "Destinataire": "Destinatario",
         "Fichier": "File",
         "Message": "Messaggio",
+        "Mise en forme": "Formattazione",
         "Sélectionner la commande": "Seleziona il comando"
     },
     "plugins/signal/desktop/js/signal.js": {
