@@ -156,6 +156,12 @@ function getSignalGroups($eqLogic) {
 	// ADD groups
 	foreach($jsonGroups as $group) {
 		$groupName = trim(strip_tags($group['name'])); // nom choisi par n'importe quel membre du groupe
+		// groupe quitté (ou supprimé) sur le téléphone : Signal le conserve plusieurs semaines mais on n'en est plus membre.
+		// Il n'est pas synchronisé, son équipement éventuel est donc supprimé par la boucle de nettoyage ci-dessous
+		if (isset($group['member']) && $group['member'] === false) {
+			log::add('signal', 'debug', '[GROUPS] Groupe quitté ignoré: ' . $groupName);
+			continue;
+		}
 		log::add('signal', 'debug', '[GROUPS] Sync ' . $groupName);
 		if($groupName != "") {
 			$arrInternalIds[] = $group['internal_id'];
@@ -183,12 +189,12 @@ function getSignalGroups($eqLogic) {
 		if($associatedNumber != $number)
 			continue;
 		if(!in_array($internalId, $arrInternalIds) || $signalGroup->getName() == "") { //vu que mickae1 m'a remonté le cas d'un groupe sans nom, il faut le supprimer si présent
-			log::add('signal', 'debug', '[GROUPS] Suppression groupe inexistant: ' . $signalGroup->getName());
+			log::add('signal', 'debug', '[GROUPS] Suppression groupe inexistant ou quitté: ' . $signalGroup->getName());
 			$signalGroup->remove();
 		}
 	}
 
-	return "[GROUPS] Synced " . count($jsonGroups) . " groups.";
+	return "[GROUPS] Synced " . count($arrInternalIds) . " groups.";
 }
 
 function updateSignalContacts($eqLogic, $arrContacts) {
