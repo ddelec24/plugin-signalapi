@@ -585,12 +585,17 @@ class signal extends eqLogic {
 	public function send($options) {
 		log::add(__CLASS__, 'debug', '[send Options] ' . json_encode($options));
 		$sender = trim($this->getConfiguration('numero'));
-		$recipient = (isset($options['number']) && trim($options['number']) != '') ? trim($options['number']) : $sender;
+		if (isset($options['recipients'])) {
+		  $recipients = $options['recipients'];
+		} else {
+			$recipient = (isset($options['number']) && trim($options['number']) != '') ? trim($options['number']) : $sender;
+			$recipients = array($recipient);
+		}
 		$textMode = self::getTextMode($options);
 		$data = array(
 			'message' => isset($options['message']) ? trim($options['message']) : '',
 			'number' => $sender,
-			'recipients' => array($recipient),
+			'recipients' => $recipients,
 			'text_mode' => $textMode
 		);
 		try {
