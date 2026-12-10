@@ -35,9 +35,16 @@ foreach ($eqLogics as $eqLogic) {
 	// liste des groupes associés
 	$eqLogicsGroups = eqLogic::byTypeAndSearchConfiguration($plugin->getId(), ['associatedNumber' => $currentNumber]);
 	if (count($eqLogicsGroups) > 0) {
-		$params[$eqLogic->getId()]['listSignalGroups'] = implode(', ', array_map(function($c) {
-			return htmlspecialchars($c->getName());
-		}, $eqLogicsGroups)) . '.';
+		// un groupe par ligne, avec un bouton pour copier son identifiant (group.xxx), utilisable dans l'option "recipients"
+		$listGroups = '';
+		foreach ($eqLogicsGroups as $group) {
+			$groupId = htmlspecialchars($group->getConfiguration('id'), ENT_QUOTES);
+			$listGroups .= '<div class="signalGroup">';
+			$listGroups .= '<a class="btn btn-xs btn-default bt_copySignalGroupId" data-group_id="' . $groupId . '" title="' . __('Copier l\'identifiant du groupe', __FILE__) . ' : ' . $groupId . '"><i class="far fa-copy"></i></a> ';
+			$listGroups .= htmlspecialchars($group->getName());
+			$listGroups .= '</div>';
+		}
+		$params[$eqLogic->getId()]['listSignalGroups'] = $listGroups;
 	} else {
 		$params[$eqLogic->getId()]['listSignalGroups'] = __('Aucun groupe trouvé actuellement.', __FILE__);
 	}
@@ -241,6 +248,9 @@ sendVarToJS('paramsSignal', $params);
 	}
 	.getSignalGroups:hover {
 		cursor: pointer;
+	}
+	.resultSignalGroups .signalGroup {
+		margin-top: 4px;
 	}
 </style>
 <!-- Inclusion du fichier javascript du plugin (dossier, nom_du_fichier, extension_du_fichier, id_du_plugin) -->

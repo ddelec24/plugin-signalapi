@@ -123,13 +123,51 @@ function printEqLogic(_eqLogic) {
 
 	if(params['listSignalGroups'] !== undefined && colorCheck != "red") {
 		$('.divSignalGroups').show();
-		$('.resultSignalGroups').html('<i class="fa fa-sync getSignalGroups" aria-hidden="true"></i> &nbsp;' + params['listSignalGroups']);
-		bindSync();   
+		$('.resultSignalGroups').html('<i class="fa fa-sync getSignalGroups" aria-hidden="true" title="{{Synchroniser les groupes}}"></i> ' + params['listSignalGroups']);
+		bindSync();
+		bindCopyGroupId();
 	} else {
 		$('.divSignalGroups').hide();
 		$('.resultSignalGroups').text("");
 	}
 
+}
+
+// copie de l'identifiant d'un groupe (group.xxx), à utiliser dans l'option "recipients" d'un envoi par code
+function bindCopyGroupId() {
+	$('.bt_copySignalGroupId').off('click').on('click', function(e) {
+		e.preventDefault();
+		copySignalText($(this).attr('data-group_id'));
+	});
+}
+
+function copySignalText(_text) {
+	let notify = function(_ok) {
+		let alert = {message: (_ok) ? '{{Identifiant du groupe copié}} : ' + _text : '{{Copie impossible, identifiant du groupe}} : ' + _text, level: (_ok) ? 'success' : 'warning'};
+		if (typeof jeedomUtils !== 'undefined' && typeof jeedomUtils.showAlert === 'function') {
+			jeedomUtils.showAlert(alert);
+		} else {
+			$('#div_alert').showAlert(alert);
+		}
+	};
+	// navigator.clipboard n'existe qu'en https ou localhost : copie de secours pour un accès en http
+	if (navigator.clipboard && window.isSecureContext) {
+		navigator.clipboard.writeText(_text).then(function() { notify(true); }, function() { notify(false); });
+		return;
+	}
+	let textarea = document.createElement('textarea');
+	textarea.value = _text;
+	textarea.style.position = 'fixed';
+	textarea.style.opacity = '0';
+	document.body.appendChild(textarea);
+	textarea.select();
+	let ok = false;
+	try {
+		ok = document.execCommand('copy');
+	} catch (e) {
+	}
+	document.body.removeChild(textarea);
+	notify(ok);
 }
 
 function bindSync() {
