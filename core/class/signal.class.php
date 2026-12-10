@@ -722,7 +722,7 @@ class signal extends eqLogic {
 			$file = (!is_array($options['files']) || count($options['files']) == 0) ? 'error' : $options['files'][0];
 		}
 		if ($file == 'error') { // quand on passe une commande et qu'elle est en erreur
-			log::add(__CLASS__, 'warning', __('Erreur sur la commande utilisée pour envoyer un fichier', __FILE__));
+			log::add(__CLASS__, 'error', __('Erreur sur la commande utilisée pour envoyer un fichier', __FILE__));
 			return;
 		}
 
@@ -738,7 +738,7 @@ class signal extends eqLogic {
 			$filename = (substr($file, 0, 4) == 'http') ? basename(parse_url($file, PHP_URL_PATH)) : basename($file);
 			$contentFile = @file_get_contents($file);
 			if ($contentFile === false || strlen($contentFile) == 0) {
-				log::add(__CLASS__, 'warning', __('Fichier vide ou introuvable, pas d\'envoi possible', __FILE__) . ' : ' . $file);
+				log::add(__CLASS__, 'error', __('Fichier vide ou introuvable, pas d\'envoi possible', __FILE__) . ' : ' . $file);
 				return;
 			}
 			$finfo = new finfo(FILEINFO_MIME_TYPE);
