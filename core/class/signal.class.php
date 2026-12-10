@@ -582,23 +582,68 @@ class signal extends eqLogic {
 		return 'normal';
 	}
 
+	// Destinataires d'un envoi, regroupés par appel à l'API :
+	// - option "recipients" (par code) : tableau de numéros et/ou d'identifiants de groupe, prioritaire sur "number".
+	//   Une chaîne séparée par des virgules ou points-virgules est aussi acceptée.
+	// - sinon option "number" (scénario), sinon le numéro de l'équipement (message à soi-même).
+	// L'API refuse de mélanger numéros et groupes dans une même requête : tous les numéros partent
+	// en un seul appel (un message individuel à chacun), chaque groupe en un appel séparé.
+	public static function getRecipients($_options, $_sender) {
+		$recipients = array();
+		if (isset($_options['recipients'])) {
+			$list = $_options['recipients'];
+			if (is_string($list)) {
+				$list = preg_split('/[,;]/', $list);
+			}
+			if (is_array($list)) {
+				foreach ($list as $recipient) {
+					if (is_scalar($recipient) && trim((string) $recipient) != '') {
+						$recipients[] = trim((string) $recipient);
+					}
+				}
+			}
+		}
+		if (count($recipients) == 0) {
+			$number = (isset($_options['number']) && is_scalar($_options['number'])) ? trim((string) $_options['number']) : '';
+			$recipients[] = ($number != '') ? $number : $_sender;
+		}
+		$numbers = array();
+		$batches = array();
+		foreach (array_unique($recipients) as $recipient) {
+			if (strpos($recipient, 'group.') === 0) {
+				$batches[] = array($recipient);
+			} else {
+				$numbers[] = $recipient;
+			}
+		}
+		if (count($numbers) > 0) {
+			array_unshift($batches, $numbers);
+		}
+		return $batches;
+	}
+
+	// Envoi de $_data à chaque lot de destinataires renvoyé par getRecipients()
+	private static function sendToRecipients($_data, $_batches, $_timeout, $_logTag) {
+		foreach ($_batches as $recipients) {
+			$_data['recipients'] = $recipients;
+			try {
+				$result = self::callApi('POST', '/v2/send', $_data, $_timeout);
+				log::add(__CLASS__, 'debug', '[' . $_logTag . '] ' . implode(', ', $recipients) . ' : ' . $result);
+			} catch (Exception $e) {
+				log::add(__CLASS__, 'error', '[' . $_logTag . '] ' . implode(', ', $recipients) . ' : ' . $e->getMessage());
+			}
+		}
+	}
+
 	public function send($options) {
 		log::add(__CLASS__, 'debug', '[send Options] ' . json_encode($options));
 		$sender = trim($this->getConfiguration('numero'));
-		$recipient = (isset($options['number']) && trim($options['number']) != '') ? trim($options['number']) : $sender;
-		$textMode = self::getTextMode($options);
 		$data = array(
 			'message' => isset($options['message']) ? trim($options['message']) : '',
 			'number' => $sender,
-			'recipients' => array($recipient),
-			'text_mode' => $textMode
+			'text_mode' => self::getTextMode($options)
 		);
-		try {
-			$result = self::callApi('POST', '/v2/send', $data);
-			log::add(__CLASS__, 'debug', '[ENVOI MESSAGE] ' . $result);
-		} catch (Exception $e) {
-			log::add(__CLASS__, 'error', '[ENVOI MESSAGE] ' . $e->getMessage());
-		}
+		self::sendToRecipients($data, self::getRecipients($options, $sender), 30, 'ENVOI MESSAGE');
 	}
 
 	public function removeLocalDevice() {
@@ -682,13 +727,10 @@ class signal extends eqLogic {
 		}
 
 		$sender = trim($this->getConfiguration('numero'));
-		$recipient = (isset($options['number']) && trim($options['number']) != '') ? trim($options['number']) : $sender;
-		$textMode = self::getTextMode($options);
 		$data = array(
 			'message' => isset($options['message']) ? trim($options['message']) : '',
 			'number' => $sender,
-			'recipients' => array($recipient),
-			'text_mode' => $textMode
+			'text_mode' => self::getTextMode($options)
 		);
 
 		if ($file != '') {
@@ -709,12 +751,7 @@ class signal extends eqLogic {
 			unset($contentFile);
 		}
 
-		try {
-			$result = self::callApi('POST', '/v2/send', $data, 120);
-			log::add(__CLASS__, 'debug', '[RETOUR MESSAGE] ' . $result);
-		} catch (Exception $e) {
-			log::add(__CLASS__, 'error', '[ENVOI FICHIER] ' . $e->getMessage());
-		}
+		self::sendToRecipients($data, self::getRecipients($options, $sender), 120, 'ENVOI FICHIER');
 	}
 
 }
